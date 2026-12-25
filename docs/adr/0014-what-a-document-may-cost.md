@@ -1,7 +1,8 @@
 # 0014 — A document has a byte limit and a parse budget, and writers keep to both
 
 **Status**: Accepted. **Amended** in v1.5.1: the budget counts bytes as `alloc()` takes them, and a
-restore's tree is freed once it has been read. See *Amendment (v1.5.1)* below.
+restore's tree is freed once it has been read. See *Amendment (v1.5.1)* below. **Amended** in v1.5.2:
+the ratios on bayan 1.11.7, and a second parse. See *Amendment (v1.5.2)*.
 **Date**: 2026-11-02
 
 ## Context
@@ -104,8 +105,8 @@ budget, which is only an address range until the tree touches it, and the mappin
 system when the reader returns. That is safe because no reader keeps a pointer into the tree:
 constructors own every `Str` they keep (1.1.3), the task and node readers copy theirs, and
 ai-hwaccel's profile reader copies its own (2.5.5). The suite checks it: every restore test runs
-with its tree unmapped, and a pointer into it would fault. Where no mapping can be had (agnos and cx
-have no `mmap`), the tree goes on the heap as before. A writer's tree still stays on the heap.
+with its tree unmapped, and a pointer into it would fault. Where no mapping can be had (the stdlib maps
+none on agnos and cx), the tree goes on the heap as before. A writer's tree still stays on the heap.
 
 | Restore of 100,000 | Heap left behind, 1.5.0 | 1.5.1 |
 |---|---|---|
@@ -114,3 +115,26 @@ have no `mmap`), the tree goes on the heap as before. A writer's tree still stay
 | cron entries (40 MB) | 286 MiB | 43 MiB |
 
 Peak memory rises by about 1%, since the mapping is counted while the tree is read.
+
+## Amendment (v1.5.2)
+
+**bayan 1.11.7's tree is smaller**, mostly for empty arrays and objects. The same kinds of document,
+measured again in the same way, with bayan 1.11.1 beside it:
+
+| Document | bayan 1.11.1 | 1.11.7 |
+|---|---|---|
+| What samay writes: tasks, nodes, GPU nodes, cron entries | 5.5 to 6.5 | 5.3 to 5.9 |
+| The worst samay writes: one-letter names, zeroed numbers | 7.1 | 6.5 |
+| `[0,0,…]` | 22 | 22 |
+| `[[],[],…]` or `[{},{},…]` | 66 | 34 |
+| `[[[…]]]` nested 120 deep, repeated | 88 | 40 |
+
+Ten stays: it now leaves 53% above the worst samay writes. `{}` alone takes 80 bytes. The document
+`test_json_expansion_limit` restores takes 6.1 times its text.
+
+**A document that is not UTF-8 is parsed twice** ([ADR-0005](0005-restore-input-validation.md)), and the
+limit is the same. The budget starts over for the second parse, and the copy it reads is charged to that
+budget with the tree, so both together stay under ten times the document. The copy takes the document's
+size and two bytes more for each byte past 0x7F. A task whose description is 8,000 bytes of
+Windows-1251 fits. On the heap path the first parse's tree stays behind, so such a document can cost
+twice the budget there.

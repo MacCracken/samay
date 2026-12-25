@@ -2768,7 +2768,7 @@ fn test_json_parity_boundaries() {
     assert_eq(NodeCapacity_total_cpu(tiny2) == NodeCapacity_total_cpu(tiny), 1, "1e-9 cpu bit-exact");
     var zero = node_capacity_new(str_from("z"), f64_from(0), 1, 1, 0);
     var zero2 = node_capacity_from_json_str(node_capacity_to_json_str(zero));
-    assert_eq(NodeCapacity_total_cpu(zero2) == f64_from(0), 1, "0.0 cpu bit-exact");
+    assert_eq(NodeCapacity_total_cpu(zero2), 0, "0.0 cpu bit-exact");
     # A double at a rounding near-tie. 1.621274542797433e-9 is the shortest repr
     # of 0x3E1BDA70DB50D19F, and through samay 1.1.3 (bayan 1.5.6) it restored
     # one ULP high, as ...D1A0; bayan 1.5.7's parser is correctly rounded. The
@@ -4123,7 +4123,9 @@ fn test_accel_restore_rebuilds_holds() {
     var over = task_scheduler_new();
     var node = _gpu_node("g", 1);
     task_scheduler_register_node(over, node);
-    var one = _accel_task("one", 5, REQ_GPU, 0);
+    # The pass must place the first: made in one tick of a coarse clock, two equal
+    # priorities go by id.
+    var one = _accel_task("one", 6, REQ_GPU, 0);
     var two = _accel_task("two", 5, REQ_GPU, 0);
     task_scheduler_submit_task(over, one);
     task_scheduler_submit_task(over, two);
@@ -6025,16 +6027,16 @@ fn test_json_expansion_limit() {
     test_group("json_expansion_limit");
     # A few empty arrays fit the 4 KiB every document gets.
     assert_eq(task_scheduler_from_json_str(_nested_junk(10)) != 0, 1, "a little junk is read past");
-    # 3 KB of them would take about 200 KB: refused before the tree is built.
+    # 3 KB of them would take about 100 KB: refused before the tree is built.
     var junk = _nested_junk(1000);
     _logs_start();
-    assert_eq(task_scheduler_from_json_str(junk), 0, "text that parses to 65 times its size is refused");
+    assert_eq(task_scheduler_from_json_str(junk), 0, "text that parses to 34 times its size is refused");
     assert_eq(_logged("takes more than 10 times that"), 1, "and says so");
     _logs_stop();
     assert_eq(scheduled_task_from_json_str(junk), 0, "by every reader");
     assert_eq(scheduler_stats_from_json_str(junk), 0, "the leaves too");
 
-    # What samay writes stays well inside: a real snapshot takes about 6 times its size.
+    # What samay writes stays well inside: a real snapshot takes about 5.4 times its size.
     var s = task_scheduler_new();
     task_scheduler_register_node(s, make_node("n", f64_from(64), 524288));
     var i = 0;
@@ -6050,7 +6052,7 @@ fn test_json_expansion_limit() {
     SAMAY_JSON_MAX_EXPANSION = 8;
     assert_eq(task_scheduler_from_json_str(js) != 0, 1, "8 is enough");
     # Close to the worst shape samay writes: one-letter names, short numbers. This document
-    # measures 6.5 times its text; the worst measured, with zeroed numbers, 7.2.
+    # measures 6.1 times its text; the worst measured, with zeroed numbers, 6.5.
     var c = cron_scheduler_new();
     var e = 0;
     while (e < 300) {
@@ -6095,8 +6097,16 @@ fn test_json_budget_allocator() {
 
 # --- v1.5.1: a restore's tree is let go ---
 
-fn test_restore_tree_mapped() {
-    test_group("restore_tree_mapped");
+# 1 where the stdlib maps memory. Its mmap declines on agnos, and a restore's tree stays on
+# the heap there.
+fn _has_mmap() {
+    #ifdef CYRIUS_TARGET_AGNOS
+    return 0;
+    #endif
+    return 1;
+}
+
+fn _mapping_checks() {
     # The mapped allocator hands out its mapping in order, 8-aligned, within the budget.
     var held = _MAPS_HELD;
     var al = _budget_mapped(4096);
@@ -6123,6 +6133,13 @@ fn test_restore_tree_mapped() {
     var odd = _budget_mapped(5000);
     assert_eq(load64(allocator_state(odd) + 32), 8192, "a budget past a page takes two");
     _budget_unmap(odd);
+    return 0;
+}
+
+fn test_restore_tree_mapped() {
+    test_group("restore_tree_mapped");
+    if (_has_mmap() == 1) { _mapping_checks(); }
+    else { assert_eq(load64(allocator_state(_budget_mapped(4096)) + 24), 0, "no mapping on agnos: the heap"); }
 
     # A restore on the heap path and on the mapped path build the same scheduler.
     var s = task_scheduler_new();
@@ -6144,9 +6161,9 @@ fn test_restore_tree_mapped() {
     var grew_mapped = alloc_used() - before;
     assert_eq(str_eq(task_scheduler_to_json_str(heap), doc), 1, "the heap path writes back what it read");
     assert_eq(str_eq(task_scheduler_to_json_str(mapped), doc), 1, "and so does the mapped one, its tree gone");
-    # The tree was about six times the document; what stays is the scheduler.
+    # The tree is over five times the document; what stays is the scheduler.
     assert_eq(grew_heap > 5 * str_len(doc), 1, "on the heap the tree stays");
-    assert_eq(grew_mapped < 2 * str_len(doc), 1, "mapped, only what was restored stays");
+    if (_has_mmap() == 1) { assert_eq(grew_mapped < 2 * str_len(doc), 1, "mapped, only what was restored stays"); }
     # Every reader goes the same way, and a refused parse gives its mapping back too.
     assert_eq(task_scheduler_from_json_str(str_from("[[[[")), 0, "malformed is refused");
     assert_eq(scheduled_task_from_json_str(str_from("{}")), 0, "a record without its fields is refused");
@@ -8294,6 +8311,349 @@ fn test_log_lines_name() {
     return 0;
 }
 
+# --- v1.5.2: text that is not UTF-8, and numbers past an i64 ---
+
+# `before`, one raw byte, `after`: what a caller working in Latin-1 passes.
+fn _raw(before, byte, after) {
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, before);
+    str_builder_add_byte(sb, byte);
+    str_builder_add_cstr(sb, after);
+    return str_builder_build(sb);
+}
+
+# 1 if bayan, asked nothing special, refuses `s`: these tests are about such text.
+fn _bayan_refuses(s) { return bayan_json_v_parse_buf(str_data(s), str_len(s)) == 0; }
+
+# A Str of the bytes `from` to `to`, twice over in opposite orders, so each has several
+# different neighbours.
+fn _byte_run(from, to) {
+    var sb = str_builder_new();
+    var i = from;
+    while (i <= to) {
+        str_builder_add_byte(sb, i);
+        i = i + 1;
+    }
+    i = to;
+    while (i >= from) {
+        str_builder_add_byte(sb, i);
+        i = i - 1;
+    }
+    return str_builder_build(sb);
+}
+
+# A task whose description is `text`, written and read: 1 if the text comes back.
+fn _text_survives(text) {
+    var t = scheduled_task_new(str_from("t"), text, str_from("a"), 5, resource_req_default());
+    var back = scheduled_task_from_json_str(scheduled_task_to_json_str(t));
+    if (back == 0) { return 0; }
+    return str_eq(ScheduledTask_description(back), text);
+}
+
+# The marking on its own: each step stops at the length it was given.
+fn test_high_byte_marks() {
+    test_group("high_byte_marks");
+    var text = str_data(str_from("a\xE9\x7F\x80\xFF"));
+    assert_eq(_high_bytes(text, 4), 2, "E9 and 80 are past 7F, and FF past the length");
+    assert_eq(_high_bytes(text, 0), 0, "none in no text");
+    var out = alloc(16);
+    memset(out, 0x55, 16);
+    _mark_high(text, 4, out);
+    assert_eq(streq(str_cstr(str_new(out, 8)), "a\xEF\x9F\xA9\x7F\xEF\x9E\x80"), 1, "E9 is U+F7E9 and 80 is U+F780");
+    assert_eq(load8(out + 8), 0x55, "and nothing is written past them");
+    var s = str_new(out, 8);
+    _unmark(s);
+    assert_eq(str_len(s), 4, "taken back, four bytes");
+    assert_eq(load32(out), 0x807FE961, "the ones that went in");
+    assert_eq(load8(out + 4), 0, "and a NUL behind them");
+    # Text that is only malformed is not parsed twice.
+    var once = _budget(4096);
+    var bad = str_from("[1,2,3");
+    assert_eq(_parse_bytes(once, str_data(bad), 6), 0, "a list cut short");
+    var whole = _budget(4096);
+    assert_eq(_parse_text(whole, bad), 0, "is refused");
+    assert_eq(load64(allocator_state(whole)), load64(allocator_state(once)), "after one parse");
+    return 0;
+}
+
+fn test_json_any_bytes() {
+    test_group("json_any_bytes");
+    var i = 0;
+    var kept = 0;
+    while (i < 256) {
+        kept = kept + _text_survives(_raw("a", i, "b"));
+        i = i + 1;
+    }
+    assert_eq(kept, 256, "every byte comes back as it was");
+    assert_eq(_text_survives(_byte_run(0, 255)), 1, "and all of them together");
+    assert_eq(_text_survives(str_from("caf\xC3\xA9 \xE6\x97\xA5 \xF0\x9F\x95\x90")), 1, "UTF-8 of two, three and four bytes");
+    assert_eq(_text_survives(str_from("caf\xC3\xA9 \xE6\x97\xA5 \xF0\x9F\x95\x90 \xE9")), 1, "beside a byte that is none");
+    # The marks themselves, U+F780 to U+F7FF, are three high bytes like any others.
+    assert_eq(_text_survives(str_from("\xEF\x9E\x80 \xEF\x9F\xBF")), 1, "a mark in clean text");
+    assert_eq(_text_survives(str_from("\xEF\x9E\x80 \xEF\x9F\xBF \xE9")), 1, "and in text that needs marks");
+    assert_eq(_text_survives(str_from("\xEF\x9D\xBF \xEF\xA0\x80 \xEF\xBF\xBD \xE9")), 1, "and the characters on both sides of them");
+    assert_eq(_text_survives(str_from("\xE9\\\"\n\xE8")), 1, "and escapes between them");
+    # Spelled as escapes, the characters on both sides of the marks and two far above them
+    # are not marks. Raw ones become marks themselves, so only an escape asks this.
+    var near = node_capacity_from_json_str(str_from("{\"node_id\":\"\\uF77F\\uF800\\uFB01\\uFFFD\xE9\"}"));
+    assert_eq(str_eq(NodeCapacity_node_id(near), str_from("\xEF\x9D\xBF\xEF\xA0\x80\xEF\xAC\x81\xEF\xBF\xBD\xE9")), 1, "an escaped neighbour of a mark is itself");
+    # An escaped mark cannot be told from a marked byte. samay writes none.
+    var mark = node_capacity_from_json_str(str_from("{\"node_id\":\"\\uF780\\uF7E9\xE8\"}"));
+    assert_eq(str_eq(NodeCapacity_node_id(mark), str_from("\x80\xE9\xE8")), 1, "an escaped mark is its byte beside a raw one");
+    mark = node_capacity_from_json_str(str_from("{\"node_id\":\"\\uF780\\uF7E9\"}"));
+    assert_eq(str_eq(NodeCapacity_node_id(mark), str_from("\xEF\x9E\x80\xEF\x9F\xA9")), 1, "and itself in clean text");
+    # Sequences a UTF-8 reader refuses: overlong, a surrogate, past U+10FFFF, cut short.
+    assert_eq(_text_survives(str_from("\xC0\xAF")), 1, "an overlong slash");
+    assert_eq(_text_survives(str_from("\xED\xA0\x80")), 1, "a surrogate");
+    assert_eq(_text_survives(str_from("\xF4\x90\x80\x80")), 1, "past the last character");
+    assert_eq(_text_survives(str_from("\xE6\x97")), 1, "a character cut short");
+    return 0;
+}
+
+# One node's Latin-1 name must not cost a restore the scheduler, and must stay the key the
+# node registers under.
+fn test_json_latin1_names() {
+    test_group("json_latin1_names");
+    var s = task_scheduler_new();
+    var acute = _raw("caf", 0xE9, "");
+    var utf8 = str_from("caf\xC3\xA9");
+    task_scheduler_register_node(s, node_capacity_new(acute, f64_from(8), 8192, 10240, 0));
+    task_scheduler_register_node(s, node_capacity_new(utf8, f64_from(2), 1024, 10240, 0));
+    var t = make_task("t", 5);
+    ScheduledTask_set_resource_requirements(t, make_req(f64_from(4), 4096));
+    ScheduledTask_set_requested_node(t, acute);
+    task_scheduler_submit_task(s, t);
+    assert_eq(vec_len(task_scheduler_schedule_pending(s)), 1, "the task is placed");
+    var doc = task_scheduler_to_json_str(s);
+    assert_eq(_bayan_refuses(doc), 1, "the snapshot holds the raw byte");
+    var back = task_scheduler_from_json_str(doc);
+    assert_eq(back != 0, 1, "samay reads it back");
+    assert_eq(map_size(TaskScheduler_nodes(back)), 2, "the same name in Latin-1 and in UTF-8 is two nodes");
+    assert_eq(NodeCapacity_available_memory_mb(map_get(TaskScheduler_nodes(back), acute)), 4096, "the task holds half of one");
+    assert_eq(NodeCapacity_available_memory_mb(map_get(TaskScheduler_nodes(back), utf8)), 1024, "and none of the other");
+    assert_eq(str_eq(ScheduledTask_reserved_on(task_scheduler_get_task(back, ScheduledTask_task_id(t))), acute), 1, "by the name it had");
+    task_scheduler_register_node(back, node_capacity_new(acute, f64_from(8), 8192, 10240, 0));
+    assert_eq(map_size(TaskScheduler_nodes(back)), 2, "a node that registers again is the one restored");
+    assert_eq(_MAPS_HELD, 0, "and the mapping is given back");
+
+    var c = cron_scheduler_new();
+    cron_scheduler_add(c, _raw("t", 0xE2, "che"), str_from("0 3 * * *"), make_template(), 1, CRON_CATCHUP);
+    var c2 = cron_scheduler_from_json_str(cron_scheduler_to_json_str(c));
+    assert_eq(map_has(CronScheduler_entries(c2), _raw("t", 0xE2, "che")), 1, "a cron entry too");
+
+    # A device's name comes from its driver, and the profile's text is parsed on the way
+    # out: refused there, the node would lose the device.
+    var gpu = profile_cuda(0, 17179869184);
+    profile_set_device_name(gpu, str_cstr(_raw("G", 0xE9, "force")));
+    var nj = node_capacity_to_json_str(node_capacity_add_accel(make_node("n", f64_from(8), 8192), gpu));
+    var profs = NodeCapacity_accel_profiles(node_capacity_from_json_str(nj));
+    assert_eq(vec_len(profs), 1, "a node keeps a device named so");
+    assert_eq(streq(profile_device_name(vec_get(profs, 0)), "G\xE9force"), 1, "with its name");
+    return 0;
+}
+
+fn test_json_bad_text_refused() {
+    test_group("json_bad_text_refused");
+    assert_eq(node_capacity_from_json_str(_raw("{\"node_id\":\"n\"}", 0xE9, "")), 0, "a raw byte outside a string");
+    assert_eq(node_capacity_from_json_str(_raw("{\"node_id\":\"n", 0xE9, "\"")), 0, "or in a document that ends early");
+    assert_eq(node_capacity_from_json_str(str_from("{\"node_id\":\"n\x01\"}")), 0, "and a control byte is not JSON");
+    assert_eq(node_capacity_from_json_str(str_from("{\"node_id\":\"n\\u0001\"}")) != 0, 1, "unless escaped, as samay writes it");
+    assert_eq(_MAPS_HELD, 0, "every mapping is given back");
+    # A setter can leave a required Str null. bayan does not write one.
+    var t = make_task("t", 5);
+    ScheduledTask_set_name(t, 0);
+    _logs_start();
+    assert_eq(scheduled_task_to_json_str(t), 0, "a task with a null name is not written");
+    assert_eq(_logged("snapshot refused: a required name, id or description is null"), 1, "and says so");
+    _logs_stop();
+    return 0;
+}
+
+# The copy and the second tree share one budget, which starts over for them.
+fn test_json_any_bytes_budget() {
+    test_group("json_any_bytes_budget");
+    # The first tree takes 6.1 times this document, and the copy and the second take 7.1.
+    var c = cron_scheduler_new();
+    var e = 0;
+    while (e < 300) {
+        var t = cron_task_template_new(str_from("r"), str_from("d"), str_from("a"), 1, resource_req_new(f64_from(0), 0, 0, 0, 0, 0));
+        cron_scheduler_add(c, _numbered("", e), str_from("30 2 * * 1-5"), t, 1, CRON_SKIP);
+        e = e + 1;
+    }
+    cron_scheduler_add(c, _raw("z", 0xE9, ""), str_from("30 2 * * 1-5"), make_template(), 1, CRON_SKIP);
+    var doc = cron_scheduler_to_json_str(c);
+    assert_eq(_bayan_refuses(doc), 1, "one name in 301 needs the second parse");
+    var back = cron_scheduler_from_json_str(doc);
+    assert_eq(back != 0, 1, "which fits");
+    assert_eq(map_size(CronScheduler_entries(back)), 301, "all of it");
+    _RESTORE_MAPPED = 0;
+    var heap = cron_scheduler_from_json_str(doc);
+    _RESTORE_MAPPED = 1;
+    assert_eq(heap != 0, 1, "and on the heap, where no mapping can be had");
+    # Text all in another script: each byte takes three in the copy and three in the tree.
+    var cyr = _chars("\xE4\xEB\xFF ", 2000);
+    var wide = make_task("t", 5);
+    ScheduledTask_set_description(wide, cyr);
+    var wdoc = scheduled_task_to_json_str(wide);
+    assert_eq(_bayan_refuses(wdoc), 1, "8,000 bytes of Windows-1251");
+    var wback = scheduled_task_from_json_str(wdoc);
+    assert_eq(wback != 0, 1, "read back");
+    assert_eq(str_eq(ScheduledTask_description(wback), cyr), 1, "byte for byte");
+    _logs_start();
+    var keep = SAMAY_JSON_MAX_EXPANSION;
+    SAMAY_JSON_MAX_EXPANSION = 4;
+    assert_eq(scheduled_task_from_json_str(wdoc), 0, "the budget holds for a second parse");
+    assert_eq(_logged("takes more than 4 times that"), 1, "and says so, once");
+    SAMAY_JSON_MAX_EXPANSION = 1;
+    assert_eq(scheduled_task_from_json_str(wdoc), 0, "and for the copy alone");
+    assert_eq(_logged("takes more than 1 times that"), 1, "and says that once too");
+    SAMAY_JSON_MAX_EXPANSION = keep;
+    _logs_stop();
+    assert_eq(_MAPS_HELD, 0, "every mapping is given back");
+    return 0;
+}
+
+fn _req_with(field, num) {
+    var sb = str_builder_new();
+    var names = vec_new();
+    vec_push(names, "cpu_cores");
+    vec_push(names, "memory_mb");
+    vec_push(names, "accel_req");
+    vec_push(names, "accel_min_chips");
+    vec_push(names, "network");
+    vec_push(names, "disk_mb");
+    var i = 0;
+    while (i < 6) {
+        str_builder_add_cstr(sb, ",\"");
+        str_builder_add_cstr(sb, vec_get(names, i));
+        str_builder_add_cstr(sb, "\":");
+        if (streq(vec_get(names, i), field) == 1) { str_builder_add_cstr(sb, num); } else { str_builder_add_cstr(sb, "0"); }
+        i = i + 1;
+    }
+    str_builder_add_cstr(sb, "}");
+    var text = str_builder_build(sb);
+    store8(str_data(text), 123);
+    return resource_req_from_json_str(text);
+}
+
+# A number past an i64 stops at the end of the range, however it is spelled. bayan gives
+# 2^63 to 2^64 - 1 a type of its own, and refuses 1e400 unless asked to keep it.
+fn test_json_numbers_past_i64() {
+    test_group("json_numbers_past_i64");
+    var top = 9223372036854775807;
+    assert_eq(ResourceReq_memory_mb(_req_with("memory_mb", "9223372036854775807")), top, "the top itself");
+    assert_eq(ResourceReq_memory_mb(_req_with("memory_mb", "9223372036854775808")), top, "2^63");
+    assert_eq(ResourceReq_memory_mb(_req_with("memory_mb", "18446744073709551615")), top, "2^64 - 1");
+    assert_eq(ResourceReq_memory_mb(_req_with("memory_mb", "18446744073709551616")), top, "2^64");
+    assert_eq(ResourceReq_memory_mb(_req_with("memory_mb", "1e19")), top, "1e19, as before");
+    assert_eq(ResourceReq_memory_mb(_req_with("memory_mb", "1e400")), top, "and 1e400");
+    assert_eq(ResourceReq_memory_mb(_req_with("memory_mb", "-9223372036854775809")), 0, "below the range is negative, so 0");
+    assert_eq(ResourceReq_memory_mb(_req_with("memory_mb", "-1e400")), 0, "however far");
+    assert_eq(ResourceReq_accel_req(_req_with("accel_req", "9223372036854775808")), top, "a signed field stops there too");
+    assert_eq(ResourceReq_memory_mb(_req_with("memory_mb", "1.5")), 1, "a fraction is cut to its whole part");
+    assert_eq(ResourceReq_network(_req_with("network", "9223372036854775808")), 1, "a flag past the range is set");
+    assert_eq(ResourceReq_network(_req_with("network", "1e400")), 1, "and so is an infinite one");
+    assert_eq(f64_to(ResourceReq_cpu_cores(_req_with("cpu_cores", "9223372036854775808"))), 1000000000000000000, "cores stop at 1e18");
+    assert_eq(f64_to(ResourceReq_cpu_cores(_req_with("cpu_cores", "1e400"))), 1000000000000000000, "as 1e400 does");
+    assert_eq(task_scheduler_from_json_str(str_from("{\"tasks\":[],\"later\":1e400}")) != 0, 1, "in a key samay does not read, it is read past");
+    assert_eq(cron_expr_from_json_str(str_from("{\"minute_mask\":9223372036854775808,\"hour_mask\":1,\"dom_mask\":2,\"month_mask\":2,\"dow_mask\":1}")), 0, "a mask with bits no expression sets is refused");
+    return 0;
+}
+
+# `"key":value`, as a document spells it.
+fn _field(key, value) {
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, "\"");
+    str_builder_add_cstr(sb, key);
+    str_builder_add_cstr(sb, "\":");
+    str_builder_add_cstr(sb, value);
+    return str_cstr(str_builder_build(sb));
+}
+
+# The profiles of a node whose one profile is `text` with `from` changed to `to`.
+fn _profiles_with(text, from, to) {
+    return NodeCapacity_accel_profiles(node_capacity_from_json_str(_node_doc(str_cstr(_replace_once(text, from, to)))));
+}
+
+# 1 if a node loses the device `text` describes, with a log line that says why, once `key`
+# is given `to` in place of `value`.
+fn _refused_with(text, key, value, to) {
+    _logs_start();
+    var profs = _profiles_with(text, _field(key, value), _field(key, to));
+    _logs_stop();
+    if (vec_len(profs) != 0) { return 0; }
+    return _logged("node 'g': accelerator profile refused on restore (a type, device, memory or chip count that is not an i64)");
+}
+
+# How many of eleven numbers, given as `key`, do so.
+fn _device_refused(text, key, value) {
+    var nums = vec_new();
+    vec_push(nums, "9223372036854775808");
+    vec_push(nums, "18446744073709551615");
+    vec_push(nums, "18446744073709551616");
+    vec_push(nums, "1e19");
+    vec_push(nums, "1e400");
+    vec_push(nums, "1.5");
+    vec_push(nums, "-9223372036854775809");
+    vec_push(nums, "1.0");
+    # Between -1 and 1 a double is 0 once cut to an integer, and still not a 0.
+    vec_push(nums, "0.5");
+    vec_push(nums, "-0.5");
+    vec_push(nums, "5e-324");
+    assert_eq(str_contains(text, str_from(_field(key, value))), 1, key);
+    var refused = 0;
+    var i = 0;
+    while (i < vec_len(nums)) {
+        refused = refused + _refused_with(text, key, value, vec_get(nums, i));
+        i = i + 1;
+    }
+    return refused;
+}
+
+# ai-hwaccel's reader takes only a plain integer for a number, and read anything else as a
+# CPU, device 0, no memory or no chips.
+fn test_json_profile_numbers() {
+    test_group("json_profile_numbers");
+    var gpu = _profile_text();
+    assert_eq(_device_refused(gpu, "accel_type_id", "1"), 11, "a type no i64 holds refuses the device, and says so");
+    assert_eq(_device_refused(gpu, "device_id", "0"), 11, "so does a device id");
+    assert_eq(_device_refused(gpu, "memory_bytes", "17179869184"), 11, "its memory");
+    var sb = str_builder_new();
+    profile_to_json(sb, profile_tpu(0, 8, TPU_V5P));
+    var pod = str_builder_build(sb);
+    assert_eq(_device_refused(pod, "tpu_chips", "8"), 11, "and a pod's chips");
+    # A type, device or memory that is no number at all has its own refusal. A chip count,
+    # which a profile may leave out, gets this one.
+    assert_eq(_refused_with(pod, "tpu_chips", "8", "\"8\""), 1, "a chip count in quotes is refused");
+    assert_eq(_refused_with(pod, "tpu_chips", "8", "true"), 1, "so is true");
+    assert_eq(_refused_with(pod, "tpu_chips", "8", "false"), 1, "and false");
+    assert_eq(_refused_with(pod, "tpu_chips", "8", "[8]"), 1, "and a list");
+    # A null one is one not given, as ai-hwaccel reads it.
+    var none = _profiles_with(pod, "\"tpu_chips\":8", "\"tpu_chips\":null");
+    assert_eq(vec_len(none), 1, "a pod whose chip count is null is kept");
+    assert_eq(profile_tpu_chips(vec_get(none, 0)), 0, "with no chips, as without the key");
+    none = _profiles_with(gpu, "\"device_id\":0", "\"device_id\":0,\"tpu_chips\":null");
+    assert_eq(vec_len(none), 1, "and a GPU stays a GPU");
+    # The end of the range is a plain integer, and ai-hwaccel's to refuse.
+    _logs_start();
+    var top = _profiles_with(gpu, "\"memory_bytes\":17179869184", "\"memory_bytes\":9223372036854775807");
+    _logs_stop();
+    assert_eq(vec_len(top), 0, "the largest i64 is more memory than a device has");
+    assert_eq(_logged("accelerator profile refused on restore (out of range)"), 1, "and that is what the log says");
+    # -0 is a double to bayan, and still the 0 it was. So is 0.0.
+    var zero = _profiles_with(gpu, "\"device_id\":0", "\"device_id\":-0");
+    assert_eq(vec_len(zero), 1, "device -0 is kept");
+    assert_eq(profile_device_id(vec_get(zero, 0)), 0, "as device 0");
+    assert_eq(vec_len(_profiles_with(gpu, "\"device_id\":0", "\"device_id\":0.0")), 1, "and so is 0.0");
+    # A number a device can do without is left out, and the device stays.
+    var numa = _profiles_with(gpu, "\"device_id\":0", "\"device_id\":0,\"numa_node\":3");
+    assert_eq(profile_numa_node(vec_get(numa, 0)), 3, "a NUMA node reads");
+    numa = _profiles_with(gpu, "\"device_id\":0", "\"device_id\":0,\"numa_node\":9223372036854775808");
+    assert_eq(vec_len(numa), 1, "one no i64 holds costs no device");
+    assert_eq(profile_numa_node(vec_get(numa, 0)), PROFILE_NONE, "and reads as none given");
+    return 0;
+}
+
 fn main() {
     alloc_init();
     test_uuid_format();
@@ -8550,8 +8910,15 @@ fn main() {
     test_preempt_counts_finished();
     test_cron_replace_and_reset();
     test_log_lines_name();
+    test_high_byte_marks();
+    test_json_any_bytes();
+    test_json_latin1_names();
+    test_json_bad_text_refused();
+    test_json_any_bytes_budget();
+    test_json_numbers_past_i64();
+    test_json_profile_numbers();
     return assert_summary();
 }
 
 var exit_code = main();
-syscall(60, exit_code);
+syscall(SYS_EXIT, exit_code);

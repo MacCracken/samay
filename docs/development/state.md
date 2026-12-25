@@ -5,6 +5,14 @@
 
 ## Version
 
+**1.5.2** — cyrius 6.7.24, bayan 1.11.7 and ai-hwaccel 2.6.0, with no change to what a snapshot
+means. bayan refuses whole documents it used to read since 1.11.2, and each refusal would have lost a
+scheduler: one node named in Latin-1 was enough. Such text is read as before, byte for byte, `1e400`
+still clamps, and an integer past an i64 now stops at the end of the range. A device whose type, id,
+memory or chip count is not an i64 came back as another device; now the node comes back without it, and a log
+line says why ([ADR-0005](../adr/0005-restore-input-validation.md)). Snapshots are byte for byte what 1.5.1
+writes. A raw control byte in a string is refused now. 1,830 assertions.
+
 **1.5.1** — a P(-1) audit of everything to date. Four independent auditors ran 1.5.0, and every
 finding counted only once its reproducer ran here: 20 findings fixed, three documented as limits, and
 fifteen tests that could not fail now can. The largest: a restore or a re-registration double-booked
@@ -116,16 +124,17 @@ sweep).
 
 ## Toolchain
 
-- **Cyrius pin**: `6.7.18` (in `cyrius.cyml [package].cyrius`)
+- **Cyrius pin**: `6.7.24` (in `cyrius.cyml [package].cyrius`)
 
 ## Source
 
 - `src/{uuid,types,scheduler,cronexpr,cron,training,json}.cyr` + `src/lib.cyr`
   aggregation header + `src/main.cyr` demo. The seven `[lib].modules` bundle to
-  4,503 lines in `dist/samay.cyr` (as `cyrius distlib` reports it); `json.cyr` is the largest module.
+  4,632 lines in `dist/samay.cyr` (as `cyrius distlib` reports it); `json.cyr` is the largest module.
 - **Strings are `Str` (ptr+len), not cstr** since **v0.5.0**
-  ([ADR-0003](../adr/0003-str-string-representation.md)) — required because
-  `#derive(Serialize)` core dumps on a cstr in a `Str`-typed field. Passing a
+  ([ADR-0003](../adr/0003-str-string-representation.md)), which `#derive(Serialize)` required then: it
+  reads a `Str`-typed field as a pointer and a length, and a cstr is neither. Since cyrius 6.7.10 it
+  writes a `: cstring` field too, so `Str` is a choice now. Passing a
   bare literal where a `Str` is expected compiles and then misbehaves at runtime, which is
   how the benchmark suite sat dead from v0.5.0 to v1.0.1 and how the README's
   own example was broken until v1.0.4. Wrap literals in `str_from(...)`.
@@ -136,7 +145,7 @@ sweep).
 
 ## Tests
 
-- `tests/samay.tcyr` — **1735/1735 assertions passing**, on x86_64, aarch64 under qemu, and in bounds-checked mode (`cyrius test`), up from 296 in
+- `tests/samay.tcyr` — **1830/1830 assertions passing**, on x86_64, aarch64 under qemu, and in bounds-checked mode (`cyrius test`), up from 296 in
   v1.0.2. Includes the v1.0.3 additions: the capacity-conservation invariant (the
   assertion whose absence let ADR-0007's defect ship), a cron differential guard pinning
   the optimised matcher to an in-test reference implementation, back-compat snapshot
@@ -179,7 +188,10 @@ sweep).
   CPU-work ranking on mixed fleets. v1.5.1 adds a test for every audit finding it fixes, and closes
   fifteen tests an auditor showed could not fail, each with a mutant that passed the whole suite. Its
   mutation run added an oracle for the device rank order, every kind of bad device record, orphans,
-  cron edits field by field, and the names in log lines: 1,498 of 1,710 mutants killed.
+  cron edits field by field, and the names in log lines: 1,498 of 1,710 mutants killed. v1.5.2 adds text
+  that is not UTF-8 (every byte, the marks a second parse uses, names as keys, a device's name, the budget
+  both parses share), numbers past an i64, and a device's numbers that are not one. The suite also runs as an agnos program: 1,817 assertions pass under
+  mirshi, by hand and not in CI. It has fewer because the stdlib's `mmap` declines there.
 - `tests/samay.fcyr` — restores mutated snapshots and drives each through a working life, checking
   capacity invariants, with a pinned seed. Since v1.5.1 the invariant is exact: a node's memory and
   disk are its total less what its tasks hold, on every node, at every step. `cyrius fuzz tests/samay.fcyr`. CI runs it.
@@ -189,7 +201,7 @@ sweep).
 - Gates: `cyrius fmt <file> --check` clean, `cyrius lint <file>` 0 warnings and 0
   untracked deferrals, `cyrius distlib --check` in sync. **All four run in CI.** `fmt` and `lint` take a file
   argument, so CI loops over the files.
-- Coverage (v1.5.1): `cyrius coverage --min 100`, **89/89** (cyrius 6.6.14's tool no longer
+- Coverage (v1.5.2): `cyrius coverage --min 100`, **89/89** (cyrius 6.6.14's tool no longer
   counts `src/main.cyr`'s `main`; 1.1.5 read 79/79 on 6.6.6), plus a strict CI check
   that every public function in `[lib].modules` is *called* by a test. The strict
   check exists because the tool counts a name that appears anywhere in the tests,
@@ -198,14 +210,14 @@ sweep).
 
 ## Dependencies
 
-- **ai-hwaccel** 2.5.6 (git, the latest tag) — `AcceleratorRequirement` `REQ_*` +
+- **ai-hwaccel** 2.6.0 (git) — `AcceleratorRequirement` `REQ_*` +
   `profile_to_json`/`profile_from_json` (used by `NodeCapacity` serialization).
   Since 2.3.28 (schema v6) a profile carries `shared_memory_bytes`, which node
   snapshots pass through. `profile_from_json` refuses out-of-range values, so the
   codec is not lossless past 16,384 TPU chips, 16 TiB of device memory, or 95 GiB per
   TPU chip. samay logs each refusal
   ([issue](issues/archive/2026-11-01-ai-hwaccel-profile-bounds.md)).
-- **bayan** 1.11.1 (git, the latest tag and the version cyrius 6.7.18 folds) — `dist/bayan-json.cyr`, the focused JSON sublib, *not*
+- **bayan** 1.11.7 (git, the version cyrius 6.7.24 folds; samay needs 1.11.3 for `JSON_OPT_KEEP_OUT_OF_RANGE`) — `dist/bayan-json.cyr`, the focused JSON sublib, *not*
   the 641 KB monolith. bayan left the stdlib snapshot in 1.5.2; taking the
   monolith while ai-hwaccel pulls the sublib vendors both files and collides on
   27 JSON symbols under last-def-wins. The sublib omits the short `json_v_*`
@@ -227,23 +239,20 @@ sweep).
 - **daimon** — integrated: deleted its duplicated `scheduler.cyr`/`cron.cyr` and
   consumes samay as the single scheduler source of truth (api_sched rewired; 215 assertions).
   The migration surfaced + fixed the `uuid_v4`↔libro collision (samay 1.0.1).
-- Current pins, as of 1.5.1: kavach 3.13.2 → samay `1.1.6`, daimon 2.4.3 → `1.1.3`,
-  stiva 3.0.22 → `1.1.2`. daimon also sets `path = "../samay"`, so its local
-  builds use this checkout, not the tag. The only samay JSON call among
+- Current pins, as of 1.5.2: kavach 3.14.9, daimon 2.5.6 and stiva 3.2.0 all declare samay `1.5.1`,
+  from its tag. The only samay JSON call among
   them is daimon's `SchedulingDecision_to_json`, which is emit-only. None of them
   restores a samay snapshot.
 - **stiva** — the one caller of `cron_scheduler_check_due_at` (`src/cron.cyr`, `stiva cron
-  check`). It runs CRON_SKIP only, rebuilds the scheduler on each `check`, and stores `now` as
-  every enabled job's `last_fired` whatever samay did. That is safe because a SKIP entry is never
-  held. If stiva ever offers CRON_CATCHUP it must read watermarks back from the entries, or held
-  jobs lose what they owed ([ADR-0012](../adr/0012-cron-burst-budget.md)).
-- zugot's marketplace recipe is stale: it still describes samay as a Rust crate at v0.1.0
-  (cargo build, `Cargo.toml`, `runtime = "rust-crate"`). Needs a rewrite for Cyrius.
+  check`). It runs CRON_SKIP only, rebuilds the scheduler on each `check`, and reads each entry's
+  `last_fired` and `reset_from` back after it, as
+  [ADR-0012](../adr/0012-cron-burst-budget.md) asks. A comment in its `src/fleet.cyr` still says samay's
+  ledger leaks, which stopped being true in 1.0.3.
 
 ## Next
 
 See [`roadmap.md`](roadmap.md), the single source for forward work, with every item pinned to a
-version. **1.5.0** shipped ahead of consumer adoption, and **1.5.1** audited everything to date. Features
+version. **1.5.1** audited everything to date, and every consumer has moved to it. Features
 run from **1.6.0** to **1.8.0**, and removals wait for **2.0.0**.
 
 **Concurrency — audited in v1.0.4, see [ADR-0008](../adr/0008-threading-contract.md).**
@@ -272,5 +281,5 @@ limit with a parse budget now does ([ADR-0014](../adr/0014-what-a-document-may-c
 and replay choosing different devices than the original, which now double-booked them, replaced by a
 record ([ADR-0018](../adr/0018-a-task-records-its-devices.md)).
 
-**Still unretired:** agnos has no run at all, and there `mmap` is not available, so a restore's tree
-stays on the heap. A writer's tree, about the size of the document it writes, stays on the heap too.
+**Still unretired:** agnos has no run on its kernel, only the suite under mirshi. The stdlib's `mmap`
+declines there, so a restore's tree stays on the heap. A writer's tree, about the size of the document it writes, stays on the heap too.

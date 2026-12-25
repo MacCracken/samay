@@ -7,6 +7,7 @@ key refuse it, a node past the profile limit refuses its scheduler, and a droppe
 and logged. Restore also checks each node against its tasks
 ([ADR-0007](0007-reservation-lifecycle.md)).
 **Amended** 2026-11-02 (v1.5.1): see *Readers that refuse what no writer wrote* below.
+**Amended** 2026-12-24 (v1.5.2): see *What bayan refuses since 1.11.2* below.
 **Amended** 2026-11-02 (v1.4.5): point 3 bounded neither bytes nor memory, and
 [ADR-0014](0014-what-a-document-may-cost.md) replaces its claim. Constructors now settle the same domain
 restore reads, so a value comes back as it was built, and the derived leaf types gain readers that
@@ -126,3 +127,47 @@ The 1.5.1 audit found readers accepting records samay never wrote:
 - Optional keys added since are refused when of the wrong type: `held_profiles`
   ([ADR-0018](0018-a-task-records-its-devices.md)), `disabled_seen` and `reset_from`
   ([ADR-0006](0006-cron-expression-model.md)).
+
+## What bayan refuses since 1.11.2 (v1.5.2)
+
+bayan 1.11.2 refuses three kinds of document it used to read, and 1.5.2 is the first release on a bayan
+that new. Refusing a document loses every record in it, so samay decides each one itself:
+
+| In the document | 1.5.1 on bayan 1.11.1 | bayan 1.11.7 alone | 1.5.2 |
+|---|---|---|---|
+| A string with bytes that are not UTF-8 | read | document refused | read |
+| A number past the largest double, `1e400` | clamped, or refused in a score | document refused | as 1.5.1 |
+| An integer from 2^63 to 2^64 - 1 | document refused | a type samay's readers did not know | stops at 2^63 - 1, except in the two places below |
+| An integer past 2^64 | document refused | read as a double | stops at the end of the range, with the same exceptions |
+| The integer `-0` | 0 | the double -0.0 | as bayan reads it: see below |
+| A string with a raw control byte | read | document refused | document refused |
+
+- **Bytes that are not UTF-8 are read, and are the same bytes afterwards.** samay writes a name as the
+  caller gave it, so a node named in Latin-1 is in snapshots samay wrote itself. A document bayan refuses
+  is parsed once more from a copy in which each byte past 0x7F is a character of its own, U+F700 and the
+  byte, and the tree gets the bytes back before a reader sees it. Reading `E9` as the character it is in
+  Latin-1 was the other choice, and it is wrong here: names are keys. The restored node would no longer
+  be the one that registers again under its own name, and the same name in Latin-1 and in UTF-8 would
+  become two records under one key, which refuses the snapshot. It has two costs, both only in a document
+  that is parsed twice. An escape from `\uF780` to `\uF7FF` cannot be told from a marked byte and reads as
+  that byte; samay escapes only control characters. And keys are compared as marked: a key written raw and
+  the same key written as an escape are two keys, and a raw byte beside the escape of its mark is a
+  duplicate, which refuses the document. samay reads and writes no such key.
+- **The writer is unchanged,** so 1.5.1 and 1.5.2 read each other's snapshots, and a stricter reader
+  still refuses one with such a name.
+- **An integer past the range stops at its end**, as `1e19` already did, and in a flag it is set. Two places
+  take an i64 or nothing, because the end of the range would name something that is not there:
+  - **A device's type, id, memory and chip count.** ai-hwaccel's reader takes a plain integer and reads
+    anything else as 0. Through 1.5.1 a type of `1e19`, `1.5` or `0.5` came back as a CPU, and a pod with
+    `"tpu_chips":"8"` as one with no chips, and nothing said so. samay now refuses the device and logs it, and
+    the node stays, as it does for a device ai-hwaccel finds out of range. Two things that are not an i64 still
+    pass. A double that is 0, such as `-0` or `0.0`, is that 0. A chip count of `null` is one not given, which is
+    how ai-hwaccel reads a null, and a profile may leave its chip count out. A device's other numbers are
+    optional, and one that is not an i64 reads as not given.
+  - **A task's `held_profiles`.** One in the list drops the task, as `1e19` did, and the restore logs it.
+
+  Every other integer samay reads takes a fraction's whole part, as it did.
+- **`-0` keeps its sign where samay reads a double,** in a core count and a score. It is 0 where samay reads an
+  integer, and where samay or ai-hwaccel takes an i64 or nothing it is not one: `numa_node` reads as not given, and
+  `held_profiles` drops the task. A device's type, id, memory and chips read it as 0.
+- **A raw control byte is not JSON,** and samay has always escaped one, so no snapshot of its own holds it.

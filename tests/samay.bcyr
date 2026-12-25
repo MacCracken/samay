@@ -238,4 +238,4 @@ fn _bench_id(prefix, i): i64 {
 }
 
 var r = main();
-syscall(60, r);
+syscall(SYS_EXIT, r);

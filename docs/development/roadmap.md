@@ -1,20 +1,20 @@
 # samay — Roadmap
 
-> **Last refreshed**: 2026-11-02 (v1.5.1)
+> **Last refreshed**: 2026-12-24 (v1.5.2)
 >
 > **Forward-looking only.** Nothing shipped belongs here — per-release detail
 > lives in [`../../CHANGELOG.md`](../../CHANGELOG.md) (complete from 0.1.0), the
 > decisions in [`../adr/`](../adr/), and live state in [`state.md`](state.md).
 >
 > **Every forward item has a version.** A pin fixes the order, not a date. An item moves when
-> its gate is met. Repairs stay in the 1.4.x line, features take a minor, and removals wait for
+> its gate is met. Repairs take a patch, features a minor, and removals wait for
 > 2.0.0. The only unpinned items wait on an event outside this repo:
 > see [Event-gated](#event-gated--no-pin-by-design).
 
-> **Current**: **v1.5.1**, cyrius pin **6.7.18**, floor **6.7.10**, deps ai-hwaccel **2.5.6** +
-> bayan-json **1.11.1**. Gates green: **1,735 assertions**, **16/16 benchmarks**,
+> **Current**: **v1.5.2**, cyrius pin **6.7.24**, floor **6.7.10**, deps ai-hwaccel **2.6.0** +
+> bayan-json **1.11.7**. Gates green: **1,830 assertions**, **16/16 benchmarks**,
 > coverage **89/89** public functions (each called by a test; 6.6.14 stopped counting `main`), lint 0-warn / 0
-> untracked deferrals, fmt clean, `dist/` in sync (4,503 lines), 0 symbol collisions
+> untracked deferrals, fmt clean, `dist/` in sync (4,632 lines), 0 symbol collisions
 > against the vendored deps. `src/` is 9 modules. The 1,479-line Rust oracle was
 > retired after 1.1.5 ([`rust-old-removal.md`](rust-old-removal.md)).
 
@@ -27,24 +27,9 @@
 | **1.8.0** | Accounting: stats counters, lifetime totals, failure reasons | low | an ADR on lifetime totals as wire state |
 | **2.0.0** | Removals: `samay_init`, stats meanings, whatever 1.7.0 rejected | high | every consumer on 1.8.x |
 
-The repairs finished with 1.4.6, and 1.5.0 shipped ahead of consumer adoption, by the maintainer's
-call: it had waited on consumers moving to 1.4.x, which has not happened. 1.5.1 audited everything to
-date, so the features after it start from a swept base.
-
----
-
-## Consumer adoption
-
-Not a samay release, and no longer a gate: 1.5.0 went first. **Nothing from 1.2 to 1.5 has reached a
-consumer**, and the device and share fields are no use to a consumer that cannot build them. The
-toolchain floor and the [migration note](../guides/migrating-to-1.4.md) are in place, so this can start
-at any time.
-
-- [ ] **kavach** moves up from 1.1.6.
-- [ ] **daimon** moves up from 1.1.3. Its node route reaches the re-registering fix in 1.4.3.
-- [ ] **stiva** moves up from 1.1.2. It runs the cron code 1.4.1 and 1.4.3 repaired. Its full suite
-  then runs against current samay for the first time, and the comment in `src/fleet.cyr` saying
-  samay's ledger leaks can go: that stopped being true in 1.0.3.
+The repairs finished with 1.4.6, and 1.5.1 audited everything to date, so the features after it start
+from a swept base. Every consumer has since moved to 1.5.1 ([state.md](state.md)), so nothing here waits
+on one but 2.0.0.
 
 ---
 
@@ -98,8 +83,10 @@ Only these two: each waits on something outside this repo, and a version number 
 - [ ] **Opt-in concurrent-entry detector** — a debug mode that notices two threads inside one
   scheduler and aborts. Considered in the 1.0.4 audit and deliberately not built
   ([ADR-0008](../adr/0008-threading-contract.md)). *Event*: a consumer adopting a threaded shape.
-- [ ] **agnos verification** — no agnos run exists. aarch64 passes; NaN/Inf handling is the part most
-  likely to differ. *Event*: an agnos consumer.
+- [ ] **agnos verification** — on the agnos kernel. The suite passes as an agnos program under mirshi,
+  which runs one on a Linux host (1.5.2, by hand), but no run on the kernel exists. The stdlib's `mmap` still
+  declines on agnos at cyrius 6.7.24, so a restore's tree stays on the heap there. *Event*: an agnos
+  consumer.
 
 ---
 

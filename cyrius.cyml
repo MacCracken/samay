@@ -5,9 +5,9 @@ description = "Samay — task scheduler for AGNOS (cron, resource-aware scheduli
 license = "GPL-3.0-only"
 repository = "https://github.com/MacCracken/samay"
 language = "cyrius"
-cyrius = "6.7.18"
+cyrius = "6.7.24"
 # The oldest toolchain this builds and passes on at the deps pinned below: the
-# bayan and ai-hwaccel pins need 6.7.10. CI checks it (scripts/check-floor.sh).
+# ai-hwaccel pin needs 6.7.10. CI checks it (scripts/check-floor.sh).
 cyrius_floor = "6.7.10"
 
 [build]
@@ -81,7 +81,7 @@ stdlib = [
 # under either bayan packaging.
 [deps.bayan]
 git = "https://github.com/MacCracken/bayan.git"
-tag = "1.11.1"
+tag = "1.11.7"
 modules = ["dist/bayan-json.cyr"]
 
 # AcceleratorRequirement (REQ_* enum) + resource-aware placement API.
@@ -89,5 +89,5 @@ modules = ["dist/bayan-json.cyr"]
 # port consumes the same type from ai-hwaccel's committed dist bundle.
 [deps.ai-hwaccel]
 git = "https://github.com/MacCracken/ai-hwaccel.git"
-tag = "2.5.6"
+tag = "2.6.0"
 modules = ["dist/ai-hwaccel.cyr"]

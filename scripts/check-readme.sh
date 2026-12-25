@@ -27,7 +27,7 @@ fi
     echo '    return 0;'
     echo '}'
     echo 'var r = main();'
-    echo 'syscall(60, r);'
+    echo 'syscall(SYS_EXIT, r);'
 } > "$src"
 
 cyrius build "$src" "$bin"

@@ -81,12 +81,13 @@ src/json.cyr	delete-stmt	store64(st + 16, 0);
 src/json.cyr	delete-stmt	store64(st + 24, 0);
 src/json.cyr	delete-stmt	store64(st + 32, 0);
 src/json.cyr	delete-stmt	store64(st, 0);
-src/json.cyr	delete-stmt	v = 0;
 src/json.cyr	return 0->1	if (_accel_held_list(node, ScheduledTask_resource_requirements(t), list) == 0) { return 0; }
 src/json.cyr	return 0->1	if (n == 0) { return 0; }
 src/json.cyr	return 0->1	if (node == 0) { return 0; }
 src/json.cyr	return 0->1	if (ron == 0) { return 0; }
 src/json.cyr	return 0->1	if (s == 0) { return 0; }
+src/json.cyr	return 0->1	return 0;
+src/json.cyr	return 0->1	return 0;
 src/json.cyr	return 0->1	return 0;
 src/json.cyr	return 0->1	return 0;
 src/json.cyr	return 0->1	return 0;

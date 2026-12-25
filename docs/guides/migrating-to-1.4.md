@@ -7,11 +7,12 @@ item below can change what your scheduler decides. Per-release detail is in the
 
 ## Do this first
 
-1. **Move to cyrius 6.7.10 or later.** That is samay's floor at its pinned deps, bayan 1.11.1 and
-   ai-hwaccel 2.5.6. CI builds and tests on it. Through 6.7.9 a snapshot cannot compile: the stdlib
+1. **Move to cyrius 6.7.10 or later.** That is samay's floor at its pinned deps, bayan 1.11.7 and
+   ai-hwaccel 2.6.0. CI builds and tests on it. Through 6.7.9 a snapshot cannot compile: the stdlib
    lacks `str_builder_add_json_cstr`. `dist/samay.cyr` on its own compiles further back with older
    deps, and daimon's tests pass that way on 6.6.6, but nothing gates that.
-2. **Move the pins.** `[deps.samay]` to the new tag, `[deps.ai-hwaccel]` to 2.5.6 or later.
+2. **Move the pins.** `[deps.samay]` to the new tag, `[deps.ai-hwaccel]` to 2.5.6 or later. If you pin
+   `[deps.bayan]`, samay 1.5.2 needs 1.11.3 or later and does not compile against an older one.
 3. **Re-vendor from an empty `lib/`.** Run `cyrius deps` on the new pin. It also vendors the stdlib
    leaves `dist/samay.deps` lists.
 
@@ -62,6 +63,7 @@ a task takes a whole device, or its chips of a TPU pod, and holds it until it fi
 | `node_capacity_add_accel` | 1.5.1 | Past `SAMAY_MAX_NODE_DEVICES` (1,024) adds nothing and logs ([ADR-0018](../adr/0018-a-task-records-its-devices.md)) | register a node with more, raise the var |
 | constructors | 1.5.1 | A null required Str (a task's name, a node's id) is stored as the empty Str; `register_node` refuses a null id | passed 0 for a name, expect `""` back |
 | `*_from_json_str` | 1.5.1 | Refuses a requirement missing a field, a profile with no type, device or memory, a non-finite score, and cron masks no expression produces | restore hand-written snapshots, give every field |
+| `*_from_json_str` | 1.5.2 | Refuses a string holding a raw control byte, which bayan refuses since 1.11.2. An integer past an i64 stops at the end of the range, where one of 2^63 or more was refused unless written as `1e19`. A device whose type, id, memory or chip count is not an i64 is refused and logged, where `1e19`, `1.5` and `0.5` read as 0, and so did a chip count of `"8"` or `true`. `-0` and `0.0` still read as 0 there, and a chip count of `null` as one not given. Elsewhere `-0` is a double ([ADR-0005](../adr/0005-restore-input-validation.md)) | write JSON by hand, escape control bytes as samay does, and give a device plain integers |
 
 ## Things that used to need work from you
 
@@ -113,7 +115,7 @@ in the table until you remove it.
   run one GPU task at a time. Its tasks use `resource_req_default`, which needs no accelerator, so
   since 1.5.0 they go to nodes without a GPU first. It already answers 400 for an empty `node_id`, so the 1.4.5 refusal never
   reaches it. Its `submit_task` route already checks the tag. Its own `started_at`
-  stamp in `src/sched.cyr` can go. To report where a task runs, read `ScheduledTask_assigned_node`.
-- **stiva**: `cron_due_at` runs CRON_SKIP and writes `now` back, which is safe because a SKIP entry is
-  never held. Adding CRON_CATCHUP would need it to read watermarks back. The comment in `src/fleet.cyr`
+  stamp in `src/sched.cyr` went in daimon 2.5.1. To report where a task runs, read `ScheduledTask_assigned_node`.
+- **stiva**: `cron_due_at` runs CRON_SKIP and reads each entry's watermark and `reset_from` back after a
+  check. The comment in `src/fleet.cyr`
   saying samay's ledger leaks stopped being true in 1.0.3.

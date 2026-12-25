@@ -1,6 +1,9 @@
 # ADR 0003 — `Str` (ptr+len) as samay's string representation
 
 **Status**: accepted (2026-07-19, v0.5.0-dev) — supersedes [ADR 0001](0001-port-representation.md) point 4.
+**Note** 2026-12-24 (v1.5.2): since cyrius 6.7.10 `#derive(Serialize)` also writes a `: cstring` field, so the
+reason below no longer forces `Str`. The decision stands: maps are keyed by content, and a name may hold any
+byte, a NUL included.
 
 ## Context
 

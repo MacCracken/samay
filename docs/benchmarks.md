@@ -14,6 +14,53 @@ pre-warm off every hot path, and re-measured within noise of the table below
 | `samay_uuid_v4`         | 606 ns   | 613 ns   | getrandom(2) syscall-bound         |
 | `scheduled_task_new`    | 2.07 µs  | 2.06 µs  | alloc + uuid + `dt_now`            |
 
+## v1.5.2 — cyrius 6.7.18 → 6.7.24, bayan 1.11.1 → 1.11.7
+
+1.5.1 on cyrius 6.7.18 against 1.5.2 on 6.7.24. The machine was busy with other work, so these are not
+times: they are user-space instructions and cycles from the CPU's own counters, per operation, the least of
+three or more alternating runs. A program without the timed loop is subtracted.
+
+| Op | Instructions | Cycles | Δ cycles |
+|---|---|---|---|
+| `node_can_fit` | 208 → 103 | 90 → 48 | −47% |
+| `priority_from_numeric` | 95 → 37 | 29 → 16 | −45% |
+| `samay_uuid_v4` | 2,621 → 1,537 | 1,280 → 769 | −40% |
+| `scheduled_task_new` | 6,254 → 3,814 | 2,993 → 2,294 | −23% |
+| `cron_expr_matches` | 322 → 176 | 122 → 68 | −44% |
+| `pending_tasks_2000` | 5.02 M → 3.29 M | 2.86 M → 1.91 M | −33% |
+| `cron_count_window` | 382 k → 233 k | 153 k → 101 k | −34% |
+| `scheduled_task_to_jsonv` | 38.4 k → 24.3 k | 17.7 k → 11.4 k | −36% |
+| `cron_entry_to_jsonv` | 40.3 k → 25.7 k | 23.7 k → 13.0 k | −45% |
+| `node_can_fit_gpu` | 798 → 451 | 353 → 192 | −46% |
+| `best_fit_tpu_100_nodes` | 188 k → 108 k | 89.8 k → 59.1 k | −34% |
+| `schedule_pending_stuck_2000` | 15.8 M → 7.8 M | 7.3 M → 4.6 M | −37% |
+| `schedule_pending_place_500`, with its setup | 270 M → 143 M | 138 M → 93 M | −33% |
+| `node_can_fit_4_gpus` | 2,002 → 1,148 | 767 → 475 | −38% |
+| `node_can_fit_share` | 833 → 475 | 361 → 223 | −38% |
+| `best_fit_cpu_100_mixed` | 121 k → 67 k | 53.2 k → 36.1 k | −32% |
+
+**Snapshots**, 5,000 records each:
+
+| | Instructions | Cycles | Δ cycles |
+|---|---|---|---|
+| Restore tasks | 1,471 M → 724 M | 618 M → 338 M | −45% |
+| Restore nodes | 698 M → 343 M | 317 M → 180 M | −43% |
+| Restore nodes with a GPU each | 1,131 M → 570 M | 476 M → 270 M | −43% |
+| Restore cron entries | 1,469 M → 744 M | 614 M → 357 M | −42% |
+| Restore tasks, one with a Latin-1 name, in one run | 1,471 M → 990 M | 639 M → 459 M | −28% |
+| Write tasks | 1,488 M → 356 M | 600 M → 182 M | −70% |
+
+The gain is the compiler's, the stdlib's and bayan's. samay's own changes are in `src/json.cyr`, and they add
+work to a restore ([ADR-0005](adr/0005-restore-input-validation.md)):
+
+- **The second parse** a document takes when it is not UTF-8. bayan stops the first parse at the first byte that
+  is not UTF-8, so the cost depends on where that byte stands. Against the same 5,000 tasks in UTF-8, one
+  Latin-1 name cost 21% more cycles in the first task, 45% in the middle one and 79% in the last. Against
+  1.5.1 that is −35% to −4%.
+- **Checks on the numbers it reads:** on each integer and flag, and on four numbers of each device. Against a
+  build without them, restoring nodes with a GPU takes 2.4 to 2.8% more instructions, and restoring tasks, or
+  nodes without a device, under 0.5% more.
+
 ## v1.5.1 — what the audit fixes cost
 
 Measured on cyrius 6.7.18 (2026-11-02), pinned to one CPU, 1.5.0 against 1.5.1.

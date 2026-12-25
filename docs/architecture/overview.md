@@ -66,8 +66,9 @@ capacity back during a pass has to reset them too, or decisions change
 ## Representation notes
 
 All structs are heap pointers (`#derive(accessors)`); **strings are `Str`
-(ptr+len), not cstr** — migrated in v0.5.0 because `#derive(Serialize)` core
-dumps on a cstr in a `Str`-typed field ([ADR-0003](../adr/0003-str-string-representation.md)).
+(ptr+len), not cstr** — migrated in v0.5.0 because `#derive(Serialize)` could write
+nothing else then ([ADR-0003](../adr/0003-str-string-representation.md)). Since cyrius 6.7.10
+it writes a `: cstring` field too.
 Passing a bare literal where a `Str` is expected compiles and then misbehaves at runtime,
 so callers wrap with `str_from(...)`. Timestamps are i64 epoch-ns; optional fields
 use `0`/empty sentinels. A task's

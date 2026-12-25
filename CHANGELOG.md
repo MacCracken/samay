@@ -4,6 +4,129 @@ All notable changes to Samay are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/); this project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [1.5.2] — 2026-12-24
+
+**cyrius 6.7.24, and a snapshot that still reads.** bayan refuses three kinds of document it used to
+read, and a refused document is a lost scheduler: one node named in Latin-1 was enough. samay now decides
+each case itself, and what it writes is byte for byte what 1.5.1 writes. **1,830 tests**, up 95.
+**⚠ Some hand-written documents answer differently:** see *Changed*. samay writes none of them.
+
+### Toolchain and dependencies
+
+- cyrius 6.7.18 → 6.7.24, bayan 1.11.1 → 1.11.7, ai-hwaccel 2.5.6 → 2.6.0, `lib/` vendored again from
+  empty. The floor stays at 6.7.10, where the suite passes at the new deps.
+- **samay no longer compiles against a bayan before 1.11.3.**
+
+### Fixed — with the new bayan, one name could refuse the whole snapshot ([ADR-0005](docs/adr/0005-restore-input-validation.md))
+
+bayan refuses a string holding bytes that are not UTF-8 since 1.11.2. samay writes a name as its caller gave
+it, so its own snapshots can hold one. With bayan 1.11.7 under it, 1.5.1's reader answers 0 for such a
+snapshot, and its writer leaves out a device whose name holds such a byte.
+
+- **A document refused for such text is parsed again** from a copy bayan accepts, and the strings get their
+  own bytes back. A name restores as it was written, so a node that registers again under it is still the
+  same node. A document bayan accepts takes one parse, as before.
+- **Both parses keep to ADR-0014's limit** of ten times the document
+  ([ADR-0014](docs/adr/0014-what-a-document-may-cost.md)).
+- **`1e400` still clamps.** bayan refuses a document for one by default, even in a key samay does not read.
+
+### Fixed — a device came back as another one
+
+ai-hwaccel's reader takes only a plain integer for a number. A hand-written device with `1e19`, `1e400`,
+`1.5` or `0.5` for its type came back as a CPU, for its id as device 0, for its memory with none, and for its
+chips as a pod with none, and nothing said so. A chip count of `"8"` or `true` read as none too. The node now
+comes back without that device, and a log line says why. An integer of 2^63 or more, for which 1.5.1 refused
+the whole document, is one of these too. `-0` and `0.0` are still 0, and a chip count of `null` is still one
+not given.
+
+### Fixed — a null name crashed the writer
+
+A setter can leave a required name, id or description null, and writing such a record crashed the
+process. The writer now answers 0 and logs why.
+
+### Changed
+
+- **An integer past an i64 stops at the end of the range**, as `1e19` already did, and in a flag it reads
+  as set. Through 1.5.1 it refused the document. Two places do not clamp. A device is refused for one in its
+  type, id, memory or chip count, as above, and any other number of a device reads as not given. A task is
+  dropped, with a log line, for one in its `held_profiles`, as it was for `1e19`.
+- **A raw control byte inside a string refuses the document**, where 1.5.1 read it. That is bayan's rule
+  since 1.11.2 and JSON's. samay has always escaped them.
+- **The integer `-0` is the double -0.0**, by bayan's rule since 1.11.2. In a core count or a score it is kept
+  and written as `-0.0`, where 1.5.1 wrote `0.0`. A device's optional number, such as `numa_node`, reads as not
+  given, where 1.5.1 read 0, and in `held_profiles` it drops the task. Everywhere else it is still 0.
+- **An escape from `\uF780` to `\uF7FF` reads as one byte** in a document that is parsed a second time, where
+  those characters mark such bytes. In any other document it is the character, as before.
+- **A duplicate key that is not ASCII can be judged differently.** A document that bayan refuses and that holds
+  any byte past 0x7F is parsed a second time, where a character written raw and the same one written as an
+  escape are two keys. So a document with both is read, where 1.5.1 refused it; and a key that is one raw byte
+  beside a key that is its mark (`\uF780` to `\uF7FF`) is refused as a duplicate, where 1.5.1 read it. samay reads
+  and writes no such key.
+
+### Not changed — decisions
+
+`scripts/placement-differential.sh 1.5.1 WORKTREE 1500` gives the same output from both, over 1,166,053 lines.
+
+### Performance
+
+1.5.1 on cyrius 6.7.18 against 1.5.2 on 6.7.24, in user-space cycles read from the CPU's counters, the
+least of three or more alternating runs. The gain is the compiler's, the stdlib's and bayan's. bayan stops the
+first parse at the first byte that is not UTF-8, so a document parsed twice gains least when that byte
+stands at its end.
+
+| | Cycles |
+|---|---|
+| Restore 5,000 tasks, nodes or cron entries | −42 to −45% |
+| Restore 5,000 tasks, one with a Latin-1 name (parsed twice) | −4 to −35%, by where the name stands |
+| Write 5,000 tasks | −70% |
+| The 16 benchmark rows | −23 to −47% |
+
+Per row in [benchmarks.md](docs/benchmarks.md).
+
+### CI
+
+- **A failed download of the toolchain installer passed as an installed toolchain**, because `curl … | sh`
+  runs an empty script and succeeds. Both workflows now download it first, with retries, and then run it.
+
+### Tests
+
+- Every byte alone, and all of them together, through a write and a restore; UTF-8 beside a raw
+  byte; overlong, surrogate and cut-short sequences; the characters the second parse uses, in clean text
+  and in text that needs them. Names as keys in a scheduler and a cron table, and a device's name.
+- Numbers on both sides of 2^63 and 2^64 and past the largest double, in unsigned, signed, flag and
+  core-count fields, in a cron mask, and as a device's type, id, memory and chip count. Fractions there too,
+  `0.5` among them, and a chip count that is no number.
+- The fuzz harness puts `18446744073709551615`, `18446744073709551616` and a raw byte where values
+  belong. The first run stopped on the harness's own sum, which wrapped for two requests at the top of
+  the range. It saturates now. Other seeds made it divide by zero, where one mutation had cut a document
+  to nothing and a second drew a place in it. It leaves such a document alone now.
+- Mutation, run locally over all of `src/json.cyr`, the only library module this release changes: of 592
+  mutants 558 fail a test, 2 do not compile, and 32 survive, each read and listed in
+  `scripts/mutation-baseline.txt`. The other modules were not mutated again.
+- The suite, demo, examples and harnesses exit through `SYS_EXIT`, which agnos numbers differently. The suite
+  passes as an agnos program under mirshi, which runs one on a Linux host: 1,817 assertions, fewer because the
+  stdlib maps no memory on agnos.
+
+### Docs corrected
+
+- The roadmap and `state.md` said no consumer had moved past 1.1.x. kavach 3.14.9, daimon 2.5.6 and
+  stiva 3.2.0 declare 1.5.1, and stiva reads its cron watermarks back.
+- `state.md` said zugot's recipe describes a Rust crate. It describes this library at 1.5.1.
+- ADR-0014's ratios are measured again on bayan 1.11.7, whose tree is smaller: at most 6.5 times what
+  samay writes, was 7.1, and 34 to 40 times for nested empty arrays, was 66 to 88.
+- `state.md` and the architecture overview said `#derive(Serialize)` needs a `Str`. Since cyrius 6.7.10 it
+  writes a `: cstring` field too. samay keeps `Str` ([ADR-0003](docs/adr/0003-str-string-representation.md)).
+- LICENSE's notice says version 3 of the License only, which is what GPL-3.0-only means.
+
+### Known limits, documented
+
+- A name with bytes that are not UTF-8 is still written as it is, so stricter JSON readers refuse the file.
+
+### Not verified
+
+- **No consumer was rebuilt** on 1.5.2.
+- **No run on the agnos kernel.**
+
 ## [1.5.1] — 2026-11-02
 
 **A P(-1) audit of everything to date, and restore's parse tree freed.** Four independent auditors

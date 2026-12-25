@@ -47,7 +47,7 @@ Every f64 serialization path in Cyrius funnels through `fmt_float_buf(v, buf, 6)
   document `{"x":1e100000000}` costs **237 ms** and returns `+Inf`. samay does not parse
   untrusted JSON today, but any consumer that does (kavach, daimon) would inherit this.
 
-This is not an edge case for samay. [`scheduler.cyr:181`](../../../src/scheduler.cyr)
+This is not an edge case for samay. [`scheduler.cyr:181`](../../../../src/scheduler.cyr)
 computes `score = 1 - node_capacity_utilization(node)`, and utilization averages resource
 ratios — so `1/3` and `2/3` are the *common* values. A scheduler snapshot could not be
 persisted and restored without perturbing placement decisions, which also undermines the
@@ -59,7 +59,7 @@ M5 determinism guarantee.
   the on-disk format would be hard to change later, so M4 waits for the upstream fix
   rather than shipping a format we'd have to break.
 - The other M4 prerequisite — the cstr → `Str` migration
-  ([ADR-0003](../../adr/0003-str-string-representation.md)) — **has landed**, 130/130
+  ([ADR-0003](../../../adr/0003-str-string-representation.md)) — **has landed**, 130/130
   assertions green. `#derive(Serialize)` is confirmed as the mechanism; only f64 fields
   are blocked.
 

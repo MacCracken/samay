@@ -3,9 +3,9 @@
 Task scheduler for AGNOS — real cron scheduling with **resource-aware,
 accelerator-conscious** task placement. Cyrius port of the original Rust library.
 
-- **Language**: Cyrius (toolchain 6.7.18, floor 6.7.10) · **License**: GPL-3.0-only
+- **Language**: Cyrius (toolchain 6.7.24, floor 6.7.10) · **License**: GPL-3.0-only
 - **Consumers**: daimon (task scheduling), kavach (sandboxed execution), stiva (scheduled containers)
-- **Status**: **v1.5.1** — port complete, P-1 and concurrency audited. Real cron
+- **Status**: **v1.5.2** — port complete, P-1 and concurrency audited. Real cron
   (Vixie DOM/DOW), ai-hwaccel placement, JSON snapshot/restore, deterministic
   scheduling, fail-closed and memory-bounded restore, conserved node capacity. Downstream consumers
   kavach, daimon and stiva are integrated.
@@ -42,7 +42,7 @@ accelerator-conscious** task placement. Cyrius port of the original Rust library
 cyrius deps                          # resolve stdlib + ai-hwaccel into lib/
 cyrius build src/main.cyr build/samay
 ./build/samay                        # runnable demo
-cyrius test  tests/samay.tcyr        # 1735/1735 assertions
+cyrius test  tests/samay.tcyr        # 1830/1830 assertions
 cyrius bench tests/samay.bcyr
 ```
 
@@ -53,11 +53,12 @@ Consumers declare the dep and include the committed bundle:
 ```toml
 [deps.samay]
 git = "https://github.com/MacCracken/samay.git"
-tag = "1.5.1"
+tag = "1.5.2"
 modules = ["dist/samay.cyr"]
 ```
 
-samay needs cyrius 6.7.10 or later at its pinned deps, bayan 1.11.1 and ai-hwaccel 2.5.6.
+samay needs cyrius 6.7.10 or later at its pinned deps, bayan 1.11.7 and ai-hwaccel 2.6.0. It does not
+compile against a bayan before 1.11.3.
 
 Then call the API — e.g. register an accelerator node, schedule a GPU job, and a
 weekday cron with catch-up:
